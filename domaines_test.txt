@@ -1,0 +1,8 @@
+# Liste de domaines de test pour l'auditeur TLS (laboratoire uniquement)
+github.com
+python.org
+example.com
+wikipedia.org
+expired.badssl.com
+self-signed.badssl.com
+tls-v1-0.badssl.com:1010

@@ -1,0 +1,29 @@
+{
+  "algorithme": "GradientBoostingClassifier",
+  "nb_echantillons_total": 1200,
+  "nb_train": 960,
+  "nb_test": 240,
+  "accuracy": 1.0,
+  "precision": 1.0,
+  "recall": 1.0,
+  "f1_score": 1.0,
+  "roc_auc": 1.0,
+  "feature_importances": {
+    "contient_mot_sensible": 0.5007,
+    "longueur_domaine": 0.1055,
+    "nb_sous_domaines": 0.099,
+    "jours_restants": 0.0976,
+    "nb_tirets": 0.043,
+    "nb_chiffres": 0.0347,
+    "tld_risque": 0.0319,
+    "hsts_present": 0.0306,
+    "entropie_domaine": 0.0199,
+    "duree_validite_jours": 0.0167,
+    "organisation_presente": 0.0073,
+    "nb_noms_couverts": 0.0058,
+    "chaine_valide": 0.0056,
+    "taille_cle_bits": 0.0015,
+    "est_auto_signe": 0.0,
+    "emetteur_dv_gratuit": 0.0
+  }
+}

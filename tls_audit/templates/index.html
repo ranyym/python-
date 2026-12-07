@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>TLS Sentinel · Auditeur TLS &amp; Détection d'Hameçonnage</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+            <path d="m9 12 2 2 4-4"/>
+          </svg>
+        </div>
+        <div>
+          <h1>TLS Sentinel</h1>
+          <p>Auditeur TLS 1.0–1.3, chaînes X.509, HSTS &amp; détection d'hameçonnage (Gradient Boosting)</p>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    {% if erreur %}
+      <div class="alert-err" role="alert">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+        <span>{{ erreur }}</span>
+      </div>
+    {% endif %}
+
+    <section class="card">
+      <div class="tabs-bar">
+        <div class="tabs">
+          <button type="button" class="tab-btn {{ 'active' if onglet != 'liste' else '' }}" onclick="ouvrirOnglet('simple', this)">
+            Domaine unique
+          </button>
+          <button type="button" class="tab-btn {{ 'active' if onglet == 'liste' else '' }}" onclick="ouvrirOnglet('liste', this)">
+            Liste de domaines / Fichier
+          </button>
+        </div>
+        {% if metriques_ia %}
+          <span class="ia-status-badge">
+            <span class="dot-live"></span>
+            Modèle IA prêt · Accuracy {{ "%.1f"|format((metriques_ia.get('accuracy', 0) * 100)) }}% · F1 {{ "%.2f"|format(metriques_ia.get('f1_score', 0)) }}
+          </span>
+        {% endif %}
+      </div>
+
+      <form action="/audit" method="post" enctype="multipart/form-data" onsubmit="afficherChargement()">
+        <div id="tab-simple" class="panel {{ 'active' if onglet != 'liste' else '' }}">
+          <div class="audit-grid">
+            <div class="field-group">
+              <label for="input-domaine">Nom de domaine ou URL</label>
+              <input id="input-domaine" type="text" name="domaine" value="{{ domaine_saisi }}" placeholder="Ex : github.com, expired.badssl.com, tls-v1-0.badssl.com:1010">
+            </div>
+            <div class="field-group">
+              <label for="input-timeout-simple">Timeout</label>
+              <select id="input-timeout-simple" name="timeout">
+                <option value="3" {{ 'selected' if timeout_saisi == 3 else '' }}>3 sec</option>
+                <option value="5" {{ 'selected' if timeout_saisi == 5 else '' }}>5 sec</option>
+                <option value="10" {{ 'selected' if timeout_saisi == 10 else '' }}>10 sec</option>
+              </select>
+            </div>
+            <button type="submit" class="btn btn-primary">Lancer l'audit</button>
+          </div>
+
+          <div class="presets-row">
+            <span class="presets-label">Tests rapides :</span>
+            <button type="button" class="preset-chip" onclick="choisirPreset('github.com')">github.com</button>
+            <button type="button" class="preset-chip" onclick="choisirPreset('python.org')">python.org</button>
+            <button type="button" class="preset-chip" onclick="choisirPreset('wikipedia.org')">wikipedia.org</button>
+            <button type="button" class="preset-chip" onclick="choisirPreset('example.com')">example.com</button>
+            <button type="button" class="preset-chip warn-chip" onclick="choisirPreset('expired.badssl.com')">expired.badssl.com</button>
+            <button type="button" class="preset-chip warn-chip" onclick="choisirPreset('self-signed.badssl.com')">self-signed.badssl.com</button>
+            <button type="button" class="preset-chip warn-chip" onclick="choisirPreset('tls-v1-0.badssl.com:1010')">tls-v1-0.badssl.com:1010</button>
+          </div>
+        </div>
+
+        <div id="tab-liste" class="panel {{ 'active' if onglet == 'liste' else '' }}">
+          <div class="field-group">
+            <label for="textarea-liste">Liste de domaines (un par ligne, ou séparés par virgule/espace — format hôte:port accepté)</label>
+            <textarea id="textarea-liste" name="liste_domaines" placeholder="github.com&#10;python.org&#10;expired.badssl.com&#10;tls-v1-0.badssl.com:1010">{{ liste_exemple }}</textarea>
+          </div>
+          <div class="upload-bar">
+            <div class="file-input-wrap">
+              <input type="file" name="fichier_domaines" accept=".txt,.csv">
+            </div>
+            <div class="btn-row">
+              <a href="/?exemples=1" class="btn btn-outline btn-sm">Charger domaines_test.txt</a>
+              <button type="submit" class="btn btn-primary btn-sm">Auditer la liste</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="loading" class="loading-banner">
+          <div class="spinner" aria-hidden="true"></div>
+          <span>Audit en cours : test des versions TLS, suites de chiffrement, certificat X.509, en-tête HSTS et évaluation IA...</span>
+        </div>
+      </form>
+    </section>
+
+    {% if resultats %}
+    <section class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label">Domaines audités</div>
+        <div class="kpi-value">{{ kpis.total }}</div>
+        <div class="kpi-sub">{{ kpis.valides }} analysé(s) · {{ kpis.erreurs }} erreur(s)</div>
+      </div>
+      <div class="kpi-card kpi-ok">
+        <div class="kpi-label">Score TLS moyen</div>
+        <div class="kpi-value" style="color:#16a34a;">{{ kpis.score_moyen }}<span style="font-size:15px;font-weight:600;color:#64748b;">/100</span></div>
+        <div class="kpi-sub">{{ kpis.notes_a }} domaine(s) noté(s) A / A+</div>
+      </div>
+      <div class="kpi-card kpi-bad">
+        <div class="kpi-label">Alertes IA (Suspects)</div>
+        <div class="kpi-value" style="color:{{ '#dc2626' if kpis.suspects > 0 else '#16a34a' }};">{{ kpis.suspects }}</div>
+        <div class="kpi-sub">Classification Gradient Boosting</div>
+      </div>
+      <div class="kpi-card kpi-teal">
+        <div class="kpi-label">TLS 1.3 &amp; HSTS</div>
+        <div class="kpi-value" style="color:#0d9488;">{{ kpis.tls13 }} / {{ kpis.valides }}</div>
+        <div class="kpi-sub">{{ kpis.hsts_ok }} HSTS conforme(s) (≥ 1 an)</div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <h2>Résultats de l'audit ({{ resultats|length }})</h2>
+          <p class="card-sub">Cliquez sur « Détails » pour inspecter les suites, le certificat X.509, HSTS et les 16 variables IA.</p>
+        </div>
+        <div class="btn-row">
+          <a href="/rapport/html?session_id={{ session_id }}&amp;apercu=1" target="_blank" rel="noopener" class="btn btn-outline btn-sm">Aperçu HTML</a>
+          <a href="/rapport/html?session_id={{ session_id }}" class="btn btn-outline btn-sm">Télécharger HTML</a>
+          <a href="/rapport/csv?session_id={{ session_id }}" class="btn btn-outline btn-sm">Télécharger CSV</a>
+        </div>
+      </div>
+
+      <div class="filter-toolbar">
+        <div class="filter-pills">
+          <button type="button" class="filter-pill active" onclick="filtrerTable('tous', this)">Tous ({{ resultats|length }})</button>
+          <button type="button" class="filter-pill" onclick="filtrerTable('a', this)">Notes A / A+</button>
+          <button type="button" class="filter-pill" onclick="filtrerTable('faible', this)">Notes C–F</button>
+          <button type="button" class="filter-pill" onclick="filtrerTable('suspect', this)">Suspects IA</button>
+          <button type="button" class="filter-pill" onclick="filtrerTable('erreur', this)">Erreurs</button>
+        </div>
+        <input id="filtre-texte" type="text" class="search-filter" placeholder="Rechercher un domaine..." oninput="appliquerFiltres()">
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Domaine</th>
+              <th>Note globale</th>
+              <th>Verdict IA</th>
+              <th>Versions TLS</th>
+              <th>Certificat X.509</th>
+              <th>HSTS</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for r in resultats %}
+            {% set idx = loop.index %}
+            {% set est_suspect = (not r.enErreur()) and ('Suspect' in r.verdict) %}
+            <tr class="result-row"
+                data-domaine="{{ r.cibleAffichee|lower }}"
+                data-note="{{ r.noteGlobale }}"
+                data-suspect="{{ '1' if est_suspect else '0' }}"
+                data-erreur="{{ '1' if r.enErreur() else '0' }}">
+              <td>
+                <div class="domain-title mono">{{ r.cibleAffichee }}</div>
+                {% if not r.enErreur() %}
+                  <button type="button" class="btn-details" onclick="basculerDetails('det-{{ idx }}', this)">Détails</button>
+                {% endif %}
+              </td>
+
+              {% if r.enErreur() %}
+                <td><span class="grade grade-ERR">ERR</span></td>
+                <td colspan="4" style="color:#991b1b; font-weight:500;">{{ r.erreur }}</td>
+              {% else %}
+                <td>
+                  <span class="grade {{ 'grade-Aplus' if r.noteGlobale == 'A+' else 'grade-' + r.noteGlobale }}">{{ r.noteGlobale }}</span>
+                  <div class="muted" style="margin-top:3px;">{{ r.scoreNumerique }}/100</div>
+                  <div class="score-bar-wrap">
+                    <div class="score-bar-fill" style="width:{{ r.scoreNumerique }}%; background:{{ '#16a34a' if r.scoreNumerique >= 85 else ('#d97706' if r.scoreNumerique >= 55 else '#dc2626') }};"></div>
+                  </div>
+                </td>
+                <td>
+                  <span class="pill {{ 'bad' if est_suspect else 'ok' }}">{{ r.verdict }}</span>
+                  <div class="muted" style="margin-top:3px;">Probabilité : <strong>{{ "%.1f"|format(r.probabiliteHameconnage * 100) }}%</strong></div>
+                </td>
+                <td>
+                  {% for v in r.tls.versionsAcceptees %}
+                    <span class="pill {{ 'bad' if v in ('TLSv1.0', 'TLSv1.1') else ('tls13' if v == 'TLSv1.3' else 'info') }}">{{ v }}</span>
+                  {% else %}
+                    <span class="pill bad">Aucune</span>
+                  {% endfor %}
+                  {% if r.tls.suitesFaibles %}
+                    <div class="muted" style="color:#b45309; margin-top:3px;">{{ r.tls.suitesFaibles|length }} alerte(s) suite/protocole</div>
+                  {% endif %}
+                </td>
+                <td>
+                  <span class="pill {{ 'ok' if r.certificat.chaineValide else 'bad' }}">
+                    {{ 'Chaîne valide' if r.certificat.chaineValide else 'Chaîne invalide' }} ({{ r.certificat.joursRestants }} j)
+                  </span>
+                  <div class="muted" style="margin-top:3px;">{{ r.certificat.emetteur }}</div>
+                  <div class="muted">{{ r.certificat.typeCle }} {{ r.certificat.tailleCle }} bits</div>
+                </td>
+                <td>
+                  {% if r.hsts.estConforme() %}
+                    <span class="pill ok">Conforme</span>
+                    <div class="muted" style="margin-top:3px;">max-age={{ r.hsts.maxAge }}s</div>
+                  {% elif r.hsts.present %}
+                    <span class="pill warn">Partiel</span>
+                    <div class="muted" style="margin-top:3px;">{{ r.hsts.maxAge }}s &lt; 1 an</div>
+                  {% else %}
+                    <span class="pill bad">Absent</span>
+                  {% endif %}
+                </td>
+              {% endif %}
+            </tr>
+
+            {% if not r.enErreur() %}
+            <tr id="det-{{ idx }}" class="detail-row" data-parent-idx="{{ idx }}">
+              <td colspan="6">
+                <div class="detail-grid">
+                  <div class="detail-box">
+                    <h4>TLS &amp; Justification de la note</h4>
+                    <p><strong>Versions acceptées :</strong> {{ r.tls.versionsAcceptees | join(', ') or 'Aucune' }}</p>
+                    <p><strong>Suites faibles / alertes :</strong>
+                      {% if r.tls.suitesFaibles %}
+                        <span style="color:#991b1b;">{{ r.tls.suitesFaibles | join(', ') }}</span>
+                      {% else %}
+                        <span style="color:#166534;">Aucune</span>
+                      {% endif %}
+                    </p>
+                    <p><strong>Suites acceptées ({{ r.tls.suitesAcceptees|length }}) :</strong><br>
+                      <span class="muted mono">{{ r.tls.suitesAcceptees | join(', ') or 'Aucune' }}</span>
+                    </p>
+                    <p style="margin-top:8px;"><strong>Justification ({{ r.noteGlobale }} · {{ r.scoreNumerique }}/100) :</strong></p>
+                    <ul>{% for d in r.detailsNote %}<li>{{ d }}</li>{% endfor %}</ul>
+                  </div>
+
+                  <div class="detail-box">
+                    <h4>Certificat X.509 &amp; HSTS</h4>
+                    <p><strong>Sujet :</strong> {{ r.certificat.sujet or '—' }}</p>
+                    <p><strong>Organisation (O) :</strong> {{ r.certificat.organisationSujet or 'Non renseignée' }}</p>
+                    <p><strong>Émetteur :</strong> {{ r.certificat.emetteur }}</p>
+                    <p><strong>Validité :</strong> {{ r.certificat.dateDebut }} → {{ r.certificat.dateExpiration }} ({{ r.certificat.joursRestants }} j)</p>
+                    <p><strong>Chaîne approuvée :</strong>
+                      {% if r.certificat.chaineValide %}Oui{% else %}<span style="color:#991b1b;">Non ({{ r.certificat.erreurChaine }})</span>{% endif %}
+                    </p>
+                    <p><strong>Auto-signé :</strong> {{ 'Oui' if r.certificat.autoSigne else 'Non' }} · <strong>Domaine couvert :</strong> {{ 'Oui' if r.certificat.domaineCouvert else 'Non' }}</p>
+                    <p><strong>Clé publique :</strong> {{ r.certificat.typeCle }} {{ r.certificat.tailleCle }} bits</p>
+                    <p><strong>SANs ({{ r.certificat.nomsCouverts|length }}) :</strong> <span class="muted mono">{{ r.certificat.nomsCouverts[:6] | join(', ') }}{% if r.certificat.nomsCouverts|length > 6 %} (+{{ r.certificat.nomsCouverts|length - 6 }}){% endif %}</span></p>
+                    <p><strong>HSTS :</strong> {% if r.hsts.present %}Présent (max-age={{ r.hsts.maxAge }}s, includeSubDomains={{ r.hsts.includeSubDomains }}){% else %}Absent{% endif %}</p>
+                  </div>
+
+                  <div class="detail-box">
+                    <h4>IA · Caractéristiques Gradient Boosting</h4>
+                    <p style="margin-bottom:8px;"><strong>Score de risque :</strong> {{ "%.1f"|format(r.probabiliteHameconnage * 100) }}% ({{ r.verdict }})</p>
+                    <div class="feat-grid">
+                      {% for cle, val in r.caracteristiquesIA.items() %}
+                        <span class="feat-name">{{ feature_labels.get(cle, cle) }}</span>
+                        <span class="feat-val">{{ val }}</span>
+                      {% endfor %}
+                    </div>
+                  </div>
+                </div>
+              </td>
+            </tr>
+            {% endif %}
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+    {% endif %}
+  </main>
+
+  <script>
+    let filtreActuel = "tous";
+
+    function ouvrirOnglet(nom, btn) {
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+      document.querySelectorAll(".panel").forEach(p => p.classList.remove("active"));
+      btn.classList.add("active");
+      document.getElementById("tab-" + nom).classList.add("active");
+    }
+
+    function choisirPreset(valeur) {
+      const input = document.getElementById("input-domaine");
+      input.value = valeur;
+      input.focus();
+    }
+
+    function afficherChargement() {
+      const el = document.getElementById("loading");
+      if (el) el.style.display = "flex";
+    }
+
+    function basculerDetails(id, btn) {
+      const row = document.getElementById(id);
+      if (!row) return;
+      const ouvert = row.classList.toggle("open");
+      btn.textContent = ouvert ? "Masquer" : "Détails";
+    }
+
+    function filtrerTable(mode, btn) {
+      filtreActuel = mode;
+      document.querySelectorAll(".filter-pill").forEach(p => p.classList.remove("active"));
+      btn.classList.add("active");
+      appliquerFiltres();
+    }
+
+    function appliquerFiltres() {
+      const q = (document.getElementById("filtre-texte")?.value || "").toLowerCase().trim();
+      const rows = document.querySelectorAll("tr.result-row");
+      rows.forEach((row, i) => {
+        const dom = row.dataset.domaine || "";
+        const note = row.dataset.note || "";
+        const suspect = row.dataset.suspect === "1";
+        const erreur = row.dataset.erreur === "1";
+
+        let ok = !q || dom.includes(q);
+        if (ok && filtreActuel === "a") ok = note === "A+" || note === "A";
+        else if (ok && filtreActuel === "faible") ok = ["C", "D", "F"].includes(note);
+        else if (ok && filtreActuel === "suspect") ok = suspect;
+        else if (ok && filtreActuel === "erreur") ok = erreur;
+
+        row.style.display = ok ? "" : "none";
+        const det = document.getElementById("det-" + (i + 1));
+        if (det && !ok) {
+          det.classList.remove("open");
+        }
+      });
+    }
+  </script>
+</body>
+</html>
